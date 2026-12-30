@@ -20,6 +20,14 @@
 #define UART_TX_GPIO (17)
 #define UART_RX_GPIO (16)
 
+// At 125 kHz, channel 7 is 920.6 MHz + 7 * 0.2 MHz = 922.0 MHz.
+// Use the same channel and air data rate on both units.
+constexpr uint8_t kChannel = 7;
+// Check the permitted channel, antenna, TX power and airtime before enabling
+// button or serial transmission. The module enforces a 50 ms pause on CH 0-14
+// at 125 kHz. Other channel and bandwidth combinations have different limits.
+constexpr bool kEnableTx = false;
+
 LoRa_E220_JP lora;
 struct LoRaConfigItem_t config;
 struct RecvFrame_t data;
@@ -50,33 +58,39 @@ void setup() {
     config.air_data_rate            = BW125K_SF9;
     config.subpacket_size           = SUBPACKET_200_BYTE;
     config.rssi_ambient_noise_flag  = RSSI_AMBIENT_NOISE_ENABLE;
-    config.transmitting_power       = TX_POWER_13dBm;
-    config.own_channel              = 0x00;
+    config.transmitting_power       = TX_POWER_0dBm;
+    config.own_channel              = kChannel;
     config.rssi_byte_flag           = RSSI_BYTE_ENABLE;
     config.transmission_method_type = UART_P2P_MODE;
     config.lbt_flag                 = LBT_DISABLE;
     config.wor_cycle                = WOR_2000MS;
     config.encryption_key           = 0x1234;
     config.target_address           = 0x0000;
-    config.target_channel           = 0x00;
+    config.target_channel           = kChannel;
+
+    // In normal mode the module can transmit UART configuration bytes as data.
+    print_log("Set both switches OFF (M0/M1 HIGH), then press a button.");
+    do {
+        delay(10);
+        M5.update();
+    } while (!M5.BtnA.wasPressed() && !M5.BtnB.wasPressed() &&
+             !M5.BtnC.wasPressed());
 
     if (lora.InitLoRaSetting(config) != 0) {
-        print_log("init error, pls pull the M0,M1 to 1");
-        print_log("or click Btn to skip");
-        while (lora.InitLoRaSetting(config) != 0) {
-            M5.update();
-            if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed() ||
-                M5.BtnC.wasPressed()) {
-                break;
-            }
-        }
+        print_log("Configuration failed. Check M0/M1 and restart.");
+        return;
     }
-    print_log("init succeeded, pls pull the M0,M1 to 0");
-    print_log("Click Btn to Send Data");
+    print_log("Set both switches ON (M0/M1 LOW) for normal operation.");
 
     // マルチタスク
     xTaskCreateUniversal(LoRaRecvTask, "LoRaRecvTask", 8192, NULL, 1, NULL,
                          APP_CPU_NUM);
+    if (!kEnableTx) {
+        print_log("Receive only. Set kEnableTx to true to enable sending.");
+        return;
+    }
+
+    print_log("Press a button or enter a line ending in CRLF to send.");
     xTaskCreateUniversal(LoRaSendTask, "LoRaSendTask", 8192, NULL, 1, NULL,
                          APP_CPU_NUM);
     xTaskCreateUniversal(LoRaBtnTask, "LoRaBtnTask", 8192, NULL, 1, NULL,
